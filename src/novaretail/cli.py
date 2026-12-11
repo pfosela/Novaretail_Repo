@@ -2,7 +2,8 @@
 
     uv run novaretail generate      # genera data/raw (semilla del grupo)
     uv run novaretail validate      # bronze -> silver: data/clean + data/quarantine + informe
-    uv run novaretail external      # descarga la fuente externa (Open-Meteo) con caché
+    uv run novaretail external      # fuente externa (Open-Meteo); sin red usa la respuesta guardada
+    uv run novaretail external --update-snapshot   # guarda la respuesta de la API en data/snapshots (subir a Git)
     uv run novaretail all           # todo lo anterior (Entrega 1)
     uv run novaretail pipeline      # Entrega 2: generador -> bronze -> silver -> gold
     uv run novaretail lineage       # imprime las tablas de linaje para el README
@@ -68,8 +69,17 @@ def validate() -> int:
     return 0
 
 
-def external() -> int:
-    from novaretail.external_api import ExternalSourceError, load_weather
+def external(update_snapshot: bool = False) -> int:
+    from novaretail.external_api import SNAPSHOT, ExternalSourceError, load_weather, save_snapshot
+    if update_snapshot:
+        try:
+            bundle = save_snapshot()
+        except ExternalSourceError as exc:
+            print(f"[error] {exc}", file=sys.stderr)
+            return 1
+        print(f"Respuesta guardada en {SNAPSHOT.relative_to(ROOT)} ({len(bundle['cities'])} ciudades, "
+              f"{bundle['start_date']} a {bundle['end_date']}). Subidla a Git.")
+        return 0
     try:
         df, origin = load_weather()
     except ExternalSourceError as exc:
@@ -86,7 +96,9 @@ def main() -> None:
     g.add_argument("--seed", type=int, default=SEED)
     g.add_argument("--scale", type=float, default=1.0)
     sub.add_parser("validate")
-    sub.add_parser("external")
+    e = sub.add_parser("external")
+    e.add_argument("--update-snapshot", action="store_true",
+                   help="descarga de la API y guarda la respuesta en data/snapshots (para usar sin red)")
     sub.add_parser("all")
     p = sub.add_parser("pipeline")
     p.add_argument("--no-generate", action="store_true", help="no regenera los datos (usa los de data/raw)")
@@ -97,7 +109,7 @@ def main() -> None:
     elif args.cmd == "validate":
         sys.exit(validate())
     elif args.cmd == "external":
-        sys.exit(external())
+        sys.exit(external(args.update_snapshot))
     elif args.cmd == "pipeline":
         from novaretail.pipeline import run
         sys.exit(run(regenerate=not args.no_generate))

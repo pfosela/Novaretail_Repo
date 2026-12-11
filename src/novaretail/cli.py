@@ -91,6 +91,8 @@ def main() -> None:
     p = sub.add_parser("pipeline")
     p.add_argument("--no-generate", action="store_true", help="no regenera los datos (usa los de data/raw)")
     sub.add_parser("lineage")
+    ld = sub.add_parser("load")
+    ld.add_argument("--dry-run", action="store_true", help="prueba carga idempotente en DuckDB local")
     args = ap.parse_args()
     if args.cmd == "generate":
         generate(args.seed, args.scale)
@@ -104,6 +106,9 @@ def main() -> None:
     elif args.cmd == "lineage":
         from novaretail.silver import lineage_markdown
         print(lineage_markdown())
+    elif args.cmd == "load":
+        from novaretail.load import run as run_load
+        sys.exit(run_load(dry_run=args.dry_run))
     elif args.cmd == "all":
         generate()
         code = validate()

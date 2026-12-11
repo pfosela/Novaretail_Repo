@@ -65,10 +65,14 @@ def percentiles(durations: pd.DataFrame, by: list[str]) -> pd.DataFrame:
     return res.reset_index()
 
 
-def daily_wip(events: pd.DataFrame) -> pd.DataFrame:
-    """Pedidos en curso (empezados con 'created' y aún no 'delivered') al cierre de cada día."""
+def daily_wip(events: pd.DataFrame, orders: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Pedidos en curso (empezados con 'created', no cancelados y aún no 'delivered') al cierre de cada día."""
     df = events.copy()
     df["event_ts"] = pd.to_datetime(df["event_ts"])
+
+    if orders is not None and "status" in orders.columns:
+        cancelled_ids = set(orders.loc[orders["status"] == "cancelled", "order_id"])
+        df = df[~df["order_id"].isin(cancelled_ids)].copy()
 
     piv = df.pivot_table(index="order_id", columns="activity", values="event_ts", aggfunc="min")
     if "created" not in piv.columns:

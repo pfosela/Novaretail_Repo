@@ -3,7 +3,8 @@
     uv run novaretail generate      # genera data/raw (semilla del grupo)
     uv run novaretail validate      # bronze -> silver: data/clean + data/quarantine + informe
     uv run novaretail external      # descarga la fuente externa (Open-Meteo) con caché
-    uv run novaretail all           # todo lo anterior
+    uv run novaretail all           # todo lo anterior (Entrega 1)
+    uv run novaretail pipeline      # Entrega 2: generador -> bronze -> silver -> gold
 """
 import argparse
 import json
@@ -86,6 +87,8 @@ def main() -> None:
     sub.add_parser("validate")
     sub.add_parser("external")
     sub.add_parser("all")
+    p = sub.add_parser("pipeline")
+    p.add_argument("--no-generate", action="store_true", help="no regenera los datos (usa los de data/raw)")
     args = ap.parse_args()
     if args.cmd == "generate":
         generate(args.seed, args.scale)
@@ -93,6 +96,9 @@ def main() -> None:
         sys.exit(validate())
     elif args.cmd == "external":
         sys.exit(external())
+    elif args.cmd == "pipeline":
+        from novaretail.pipeline import run
+        sys.exit(run(regenerate=not args.no_generate))
     elif args.cmd == "all":
         generate()
         code = validate()

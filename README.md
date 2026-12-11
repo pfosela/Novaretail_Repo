@@ -13,7 +13,7 @@ uv run pytest                 # tests (los de datos leen data/clean y data/gold:
 
 Para cargar gold en el warehouse hace falta el `.env` con las credenciales y la clave de seudonimización (`NOVARETAIL_PSEUDO_KEY`): `uv run novaretail load`. Sin esa clave, el pipeline usa una de desarrollo y la carga se niega a subir los datos.
 
-Comandos sueltos: `uv run novaretail generate`, `validate` (para con código 1 si falla una regla crítica), `external` (Open-Meteo, con caché), `pipeline --no-generate` (no regenera los datos) y `lineage` (imprime las tablas de linaje de abajo). `uv run novaretail all` es el flujo de la Entrega 1 y se mantiene para los notebooks.
+Comandos sueltos: `uv run novaretail generate`, `validate` (para con código 1 si falla una regla crítica), `external` (Open-Meteo; sin red usa la respuesta guardada en `data/snapshots`; `--update-snapshot` la actualiza), `pipeline --no-generate` (no regenera los datos) y `lineage` (imprime las tablas de linaje de abajo). `uv run novaretail all` es el flujo de la Entrega 1 y se mantiene para los notebooks.
 
 Para los notebooks, abrid `notebooks/` en VS Code o en Jupyter con el kernel del `.venv`.
 
@@ -139,15 +139,32 @@ Se genera con `uv run novaretail lineage`. La parte de gold se rellena sola a pa
 | tickets | ticket_id | tickets.json (+ customers.csv y orders.csv para reconocer datos personales) | privacy.mask_tickets + seudonimización |
 | catalog | product_id | catalog/page_*.html | ingest.load_catalog (BeautifulSoup) |
 | invoices | invoice_number | invoices/*.pdf | ingest.load_invoices (pdfplumber) |
-| external_weather | city, day | API Open-Meteo (o respuesta guardada) | external_api.load_weather (pydantic) |
+| external_weather | city, day | API Open-Meteo (o respuesta guardada en data/snapshots) | external_api.load_weather (pydantic + pandera) |
 
 | Tabla gold | Clave | Sale de (silver) | Totales que cuadran con silver |
 |---|---|---|---|
+| clima_region_diario | fecha, region | external_weather, stores, orders | — |
+| entregas_diario | fecha_entrega, canal, region | orders, stores | — |
+| kpi_alertas_diario | fecha, kpi | orders, sales, products, stores | — |
+| kpi_objetivos | kpi |  | — |
+| kpi_pedidos_diario | fecha, canal, region, nivel_descuento | orders, sales, stores | ingresos_eur = orders.revenue_eur, coste_variable_eur = orders.variable_cost_eur |
+| margen_descuento_diario | fecha, canal, region, descuento_pct | sales, products, stores | unidades = sales.units |
 
 ### Linaje por KPI
 
-Lo rellena Marcos con los KPI del dashboard.
+KPI del dashboard (Marcos). Para cada uno: de qué tabla gold sale, qué columnas de silver y de qué fichero de bronze, y qué reglas de calidad se le aplican por el camino. Los nombres de las reglas son los de `contracts.py` y `external_api.py`; el árbol de KPI está en `docs/arbol_kpi.md`.
 
 | KPI | Tabla gold | Columnas de silver | Fichero de bronze | Regla de calidad que se le aplica |
 |---|---|---|---|---|
-| _Ejemplo:_ ingresos validados | _kpi_diario_ | _orders.revenue_eur_ | _orders.csv_ | _importe > 0, conciliado con sales, sin duplicados; TOTALS = orders.revenue_eur_ |
+| Pedidos | kpi_pedidos_diario (`pedidos`) | orders.order_id, orders.created_ts | orders.csv | `order_id_reenviado`, `fecha_creacion_invalida` y `fecha_futura` → cuarentena; clave única en silver y gold |
+| Ingresos validados y netos | kpi_pedidos_diario (`ingresos_eur`, `ingresos_netos_eur`) | orders.revenue_eur, orders.status | orders.csv (+ sales.parquet para conciliar) | `importe_positivo`, `importe_no_cuadra_con_lineas`, `estado_valido`; TOTALS = orders.revenue_eur |
+| Margen de contribución (€ y %) | kpi_pedidos_diario (`margen_contribucion_eur`, `margen_neto_eur`) | orders.revenue_eur, orders.variable_cost_eur, orders.status | orders.csv | `coste_ausente` → cuarentena, `coste_no_negativo`, `importe_positivo`; TOTALS = orders.variable_cost_eur |
+| Tasa de cancelación | kpi_pedidos_diario (`pedidos_cancelados` / `pedidos`) | orders.status | orders.csv | `estado_valido` (estado en blanco → cuarentena) |
+| Tasa de devolución | kpi_pedidos_diario (`pedidos_devueltos` / (`pedidos_entregados` + `pedidos_devueltos`)) | orders.status | orders.csv | `estado_valido` |
+| Puntualidad online | entregas_diario (`entregas_a_tiempo` / `entregas`) | orders.delivered_ts, orders.promised_ts, orders.channel | orders.csv | `entrega_tras_creacion`, `promesa_tras_creacion`, `canal_valido`; sin canal tienda |
+| P50 / P90 de entrega | entregas_diario (`p50_horas`, `p90_horas`) | orders.created_ts, orders.delivered_ts, orders.channel | orders.csv | `entrega_tras_creacion`, `fecha_creacion_invalida`; sin canal tienda (entrega inmediata) |
+| Margen bruto por nivel de descuento | margen_descuento_diario (`ingreso_eur`, `coste_producto_eur`, `margen_bruto_eur`) | sales.unit_price_eur, sales.units, sales.discount_pct; products.unit_cost_eur | sales.parquet, products.csv | `precio_positivo`, `unidades_positivas`, `descuento_0_100`, `producto_inexistente` → cuarentena; TOTALS = sales.units |
+| Peso del descuento ≥ 30 % | margen_descuento_diario (`ingreso_eur` del nivel `30-50%` / total) | sales.discount_pct, sales.unit_price_eur, sales.units | sales.parquet | `descuento_0_100`, `precio_positivo`, `unidades_positivas` |
+| Región (dimensión de todos) | columna `region` | orders.store, sales.store_id → stores.region | stores.csv | `tienda_valida`; integridad referencial orders.store → stores |
+| Clima por región | clima_region_diario | external_weather.*, stores.city → stores.region | API Open-Meteo o `data/snapshots/open_meteo_archive.json` | Por registro: `DailyWeather` (rangos físicos); por dataset: `WEATHER_SCHEMA` (clave ciudad-día, máx ≥ mín), 12 ciudades y calendario completo (críticas) |
+| Objetivos y alertas | kpi_objetivos, kpi_alertas_diario | Las de los KPI anteriores | — | Heredan las de cada KPI; test: alerta ⇔ racha ≥ `dias_alerta` |

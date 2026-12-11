@@ -7,9 +7,13 @@ Proyecto de grupo de la Unit 17 (Business Process Support), Pearson HND Applied 
 ```bash
 git clone <url-del-repo> && cd novaretail
 uv sync                       # instala Python y dependencias exactas (uv.lock)
-uv run novaretail all         # genera data/raw y valida -> data/clean + data/quarantine
-uv run pytest                 # tests
+uv run novaretail pipeline    # genera los datos y ejecuta bronze -> silver -> gold (no necesita credenciales)
+uv run pytest                 # tests (los de datos leen data/clean y data/gold: antes hay que ejecutar el pipeline)
 ```
+
+Para cargar gold en el warehouse hace falta el `.env` con las credenciales y la clave de seudonimización (`NOVARETAIL_PSEUDO_KEY`): `uv run novaretail load`. Sin esa clave, el pipeline usa una de desarrollo y la carga se niega a subir los datos.
+
+Comandos sueltos: `uv run novaretail generate`, `validate` (para con código 1 si falla una regla crítica), `external` (Open-Meteo, con caché), `pipeline --no-generate` (no regenera los datos) y `lineage` (imprime las tablas de linaje de abajo). `uv run novaretail all` es el flujo de la Entrega 1 y se mantiene para los notebooks.
 
 Para los notebooks, abrid `notebooks/` en VS Code o en Jupyter con el kernel del `.venv`.
 
@@ -27,7 +31,11 @@ Para los notebooks, abrid `notebooks/` en VS Code o en Jupyter con el kernel del
 │   ├── flow.py                # P3: métricas de flujo del event log
 │   ├── stock.py               # P3: riesgo de rotura por margen
 │   ├── cohorts.py             # P3: cohortes de clientes
-│   └── privacy.py             # P4: enmascarado y clasificación de tickets
+│   ├── privacy.py             # P4: enmascarado y clasificación de tickets
+│   ├── pipeline.py            # E2: pipeline bronze -> silver -> gold y reglas críticas
+│   ├── pseudonymize.py        # E2: seudonimización y minimización de datos personales
+│   ├── silver.py              # E2: carga de silver y linaje (esquema en docs/silver_esquema.md)
+│   └── gold/                  # E2: una tabla gold por fichero, con build(silver)
 ├── notebooks/                 # un notebook por bloque de análisis
 ├── tests/
 ├── docs/
@@ -39,6 +47,7 @@ Para los notebooks, abrid `notebooks/` en VS Code o en Jupyter con el kernel del
     ├── raw/                   # bronze
     ├── quarantine/            # filas rechazadas, con el motivo
     ├── clean/                 # silver
+    ├── gold/                  # gold (lo que se carga en el warehouse)
     └── _meta/                 # control del generador (no usar como entrada)
 ```
 
@@ -61,5 +70,84 @@ Las tareas pendientes de cada uno están marcadas como `TODO(Persona N)` en el c
 2. Commits pequeños y con un mensaje claro: `flow: P50/P90 por almacén`.
 3. Pull request a `main` (con la plantilla) y revisión de otro miembro antes de hacer el merge.
 4. Las librerías se añaden con `uv add <paquete>` y se suben `pyproject.toml` y `uv.lock`. Nunca `pip install`.
-5. Antes de cada entrega: clon limpio, `uv sync`, `uv run novaretail all` y ejecutar todos los notebooks.
+5. Antes de cada entrega: clon limpio, `uv sync`, `uv run novaretail pipeline`, `uv run pytest` y ejecutar todos los notebooks.
 6. Las claves de API y las credenciales del warehouse van en `.env`, que ya está en `.gitignore`.
+
+## Pipeline y linaje (Entrega 2)
+
+```mermaid
+flowchart LR
+    subgraph B[bronze · data/raw]
+        b1[orders.csv]
+        b2[sales.parquet]
+        b3[fulfilment_events.csv]
+        b4[inventory_weekly.parquet]
+        b5[products · stores · customers .csv]
+        b6[tickets.json]
+        b7[catalog/*.html]
+        b8[invoices/*.pdf]
+        b9[API Open-Meteo]
+    end
+    subgraph S[silver · data/clean]
+        s1[orders · sales · fulfilment_events · inventory_weekly]
+        s2[products · stores]
+        s3[customers seudonimizados]
+        s4[tickets enmascarados]
+        s5[catalog · invoices]
+        s6[external_weather]
+    end
+    Q[(data/quarantine)]
+    G[gold · data/gold]
+    W[(warehouse)]
+    b1 & b2 & b3 & b4 -->|contratos pandera| s1
+    b1 & b2 & b3 & b4 -.->|filas con errores| Q
+    b5 --> s2
+    b5 -->|minimización + HMAC| s3
+    b6 -->|privacy.mask_tickets| s4
+    b7 & b8 -->|BeautifulSoup · pdfplumber| s5
+    b9 -->|contrato pydantic| s6
+    S -->|build silver de cada módulo de gold/| G
+    G -->|novaretail load| W
+```
+
+### Reglas que detienen el pipeline
+
+El pipeline sale con código 1 y un mensaje `[CRÍTICO]` si:
+
+- falta algún fichero de bronze, o no hay ni API ni respuesta guardada para la fuente externa;
+- a un dataset le faltan columnas, está vacío o tiene más de un 10 % de filas en cuarentena;
+- una tabla de silver o de gold tiene claves nulas o duplicadas, o una columna con datos personales;
+- un total declarado en `TOTALS` de una tabla gold no cuadra con silver.
+
+Las filas con errores (duplicados, importes negativos, fechas incoherentes, costes ausentes…) no paran el pipeline: van a `data/quarantine/<tabla>.parquet` con su motivo.
+
+Las líneas de venta y los eventos de los pedidos que están en cuarentena se quedan en silver a propósito (en torno al 5 %), porque son válidos por sí mismos. Por eso `sales.order_id` y `fulfilment_events.order_id` no siempre tienen su pedido en `orders`.
+
+### Linaje por tabla
+
+Se genera con `uv run novaretail lineage`. La parte de gold se rellena sola a partir de `NAME`, `KEY`, `SOURCES` y `TOTALS` de cada módulo: hay que volver a ejecutarlo y pegar el resultado aquí cada vez que se añade una tabla gold.
+
+| Tabla silver | Clave | Sale de (bronze) | Proceso |
+|---|---|---|---|
+| orders | order_id | orders.csv | contracts.clean_orders (concilia con sales) + seudonimización |
+| sales | sale_id | sales.parquet | contracts.clean_sales + seudonimización |
+| fulfilment_events | order_id, activity, event_ts | fulfilment_events.csv | contracts.clean_events |
+| inventory_weekly | store_id, product_id, week | inventory_weekly.parquet | contracts.clean_inventory |
+| products | product_id | products.csv | copia |
+| stores | store_id | stores.csv | tipos de fecha |
+| customers | customer_id | customers.csv | pseudonymize.minimize_customers |
+| tickets | ticket_id | tickets.json (+ customers.csv y orders.csv para reconocer datos personales) | privacy.mask_tickets + seudonimización |
+| catalog | product_id | catalog/page_*.html | ingest.load_catalog (BeautifulSoup) |
+| invoices | invoice_number | invoices/*.pdf | ingest.load_invoices (pdfplumber) |
+| external_weather | city, day | API Open-Meteo (o respuesta guardada) | external_api.load_weather (pydantic) |
+
+| Tabla gold | Clave | Sale de (silver) | Totales que cuadran con silver |
+|---|---|---|---|
+
+### Linaje por KPI
+
+Lo rellena Marcos con los KPI del dashboard.
+
+| KPI | Tabla gold | Columnas de silver | Fichero de bronze | Regla de calidad que se le aplica |
+|---|---|---|---|---|
+| _Ejemplo:_ ingresos validados | _kpi_diario_ | _orders.revenue_eur_ | _orders.csv_ | _importe > 0, conciliado con sales, sin duplicados; TOTALS = orders.revenue_eur_ |

@@ -164,12 +164,30 @@ def check_tables(tables: dict[str, pd.DataFrame], keys: dict[str, list[str]], la
         raise PipelineError("\n  ".join(errors))
 
 
+def check_totals(tables: dict[str, pd.DataFrame], silver: dict[str, pd.DataFrame], tol: float = 0.01) -> None:
+    """Regla crítica: los totales que declara cada tabla gold en TOTALS cuadran con silver.
+
+    TOTALS = {"columna_gold": ("tabla_silver", "columna_silver")}: la suma de la columna de gold
+    tiene que ser igual (±0,01) a la suma de la columna de silver.
+    """
+    errors = []
+    for mod in gold.modules():
+        for gcol, (stable, scol) in getattr(mod, "TOTALS", {}).items():
+            g = tables[mod.NAME][gcol].sum()
+            s = silver[stable][scol].sum()
+            if abs(g - s) > tol:
+                errors.append(f"gold.{mod.NAME}.{gcol} = {g:,.2f} no cuadra con silver.{stable}.{scol} = {s:,.2f}")
+    if errors:
+        raise PipelineError("\n  ".join(errors))
+
+
 # silver -> gold
 def build_gold() -> dict[str, pd.DataFrame]:
     from novaretail import silver as silver_mod
     s = silver_mod.load()
     tables = gold.build_all(s)
     check_tables(tables, {m.NAME: list(m.KEY) for m in gold.modules()}, "gold")
+    check_totals(tables, s)
     for name, df in tables.items():
         _save(GOLD, name, df)
     pseudonymize.write_key_marker(GOLD, pseudonymize.key_origin(CLEAN) or "dev")

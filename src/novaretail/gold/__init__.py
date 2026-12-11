@@ -1,4 +1,4 @@
-"""Capa gold. Cada tabla es un módulo de este paquete con NAME, KEY, SOURCES y build(silver).
+"""Capa gold. Cada tabla es un módulo de este paquete con NAME, KEY, SOURCES y build(silver), y TOTALS opcional.
 
 El pipeline encuentra los módulos solo: para añadir una tabla basta con crear su fichero.
 Ver la sección «Cómo se construye una tabla gold» de docs/silver_esquema.md.
@@ -26,6 +26,10 @@ def modules() -> list[ModuleType]:
         missing = [a for a in REQUIRED if not hasattr(mod, a)]
         if missing:
             raise AttributeError(f"gold/{info.name}.py: falta {missing}")
+        totals = getattr(mod, "TOTALS", {})
+        bad_totals = [t for _, (t, _c) in totals.items() if t not in mod.SOURCES]
+        if bad_totals:
+            raise ValueError(f"gold/{info.name}.py: TOTALS usa tablas que no están en SOURCES: {bad_totals}")
         bad = [s for s in mod.SOURCES if s not in SILVER_TABLES]
         if bad:
             raise ValueError(f"gold/{info.name}.py: SOURCES con tablas que no existen en silver: {bad}")

@@ -190,6 +190,8 @@ from novaretail.silver import Silver
 NAME = "wip_diario"           # nombre de la tabla en data/gold/ y en el warehouse
 KEY = ["day"]                 # clave: los tests de Pablo comprueban que es única
 SOURCES = ["orders"]          # tablas de silver que usa (para el linaje del README)
+# Opcional: totales que tienen que cuadrar con silver. Si no cuadran, el pipeline se para.
+# TOTALS = {"revenue_eur": ("orders", "revenue_eur")}
 
 
 def build(silver: Silver) -> pd.DataFrame:
@@ -202,7 +204,7 @@ Reglas:
 
 1. `build` recibe `silver`, que es un diccionario `{nombre_de_tabla: DataFrame}`, y devuelve un único DataFrame.
 2. `build` solo lee de `silver`. No lee ficheros, no llama a APIs y no escribe nada; de leer y escribir se encarga el pipeline.
-3. `NAME`, `KEY` y `SOURCES` son obligatorios.
+3. `NAME`, `KEY` y `SOURCES` son obligatorios. `TOTALS` es opcional, pero conviene ponerlo en las tablas con importes o recuentos (ingresos, pedidos): la suma de cada columna de gold que pongas ahí tiene que coincidir con la de silver, y si no coincide el pipeline se para. Solo sirve para tablas que reparten el total sin filtrar filas. Por ejemplo, ingresos por día y canal sí; P90 de entrega, no.
 4. Para probar una tabla gold sin el pipeline completo:
 
 ```python

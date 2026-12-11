@@ -5,6 +5,7 @@
     uv run novaretail external      # descarga la fuente externa (Open-Meteo) con caché
     uv run novaretail all           # todo lo anterior (Entrega 1)
     uv run novaretail pipeline      # Entrega 2: generador -> bronze -> silver -> gold
+    uv run novaretail lineage       # imprime las tablas de linaje para el README
 """
 import argparse
 import json
@@ -89,6 +90,7 @@ def main() -> None:
     sub.add_parser("all")
     p = sub.add_parser("pipeline")
     p.add_argument("--no-generate", action="store_true", help="no regenera los datos (usa los de data/raw)")
+    sub.add_parser("lineage")
     args = ap.parse_args()
     if args.cmd == "generate":
         generate(args.seed, args.scale)
@@ -99,6 +101,9 @@ def main() -> None:
     elif args.cmd == "pipeline":
         from novaretail.pipeline import run
         sys.exit(run(regenerate=not args.no_generate))
+    elif args.cmd == "lineage":
+        from novaretail.silver import lineage_markdown
+        print(lineage_markdown())
     elif args.cmd == "all":
         generate()
         code = validate()

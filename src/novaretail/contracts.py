@@ -269,6 +269,11 @@ def clean_events(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, Quality
     missing = df["carrier"].isna()
     df.loc[missing, "carrier"] = df.loc[missing, "order_id"].map(known)
     rep.corrections["transportista_deducido"] = int((missing & df["carrier"].notna()).sum())
+    # segunda pasada: tras normalizar la fecha y deducir el transportista aparecen duplicados que antes
+    # no lo parecían (misma hora en dos formatos, o una copia sin transportista)
+    n = len(df)
+    df = df.drop_duplicates()
+    rep.corrections["eventos_duplicados_eliminados"] += n - len(df)
 
     # 2) reglas de fila
     df = _quarantine(df, df["event_ts"].isna(), "fecha_evento_invalida", bad)

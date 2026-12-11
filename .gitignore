@@ -3,6 +3,7 @@ data/raw/*
 data/quarantine/*
 data/clean/*
 data/_meta/*
+data/gold/*
 !data/**/.gitkeep
 
 # entorno

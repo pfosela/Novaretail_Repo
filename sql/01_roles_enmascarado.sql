@@ -1,12 +1,13 @@
--- UNIT 17 / NovaRetail / Entrega 2 / David: seguridad de Snowflake Enterprise.
--- Ejecutar con un rol administrador autorizado DESPUÉS de 'uv run novaretail load'.
--- Verificar nombre de base de datos y schema en el .env utilizado por Dani.
--- No incluir credenciales en este archivo ni subir .env a Git.
--- Las políticas protegen seudónimos, NO sustituyen la seudonimización previa en silver.
+-- NovaRetail · Unit 17 · Entrega 2 · David (revision de seguridad)
+-- PRECONDICIONES: Snowflake Enterprise, tabla TICKETS_SUPPORT ya cargada,
+-- cuenta de pruebas, privilegios administrativos y autorizacion del grupo.
+-- SOLO ejecutar tras sustituir base de datos y schema por los de Dani.
+-- Este script no crea usuarios ni asigna roles; esa tarea es administrativa.
+-- No incluir credenciales aqui ni subir el fichero .env.
 
-USE ROLE ACCOUNTADMIN;  -- en una implantación real, delegar a un rol de seguridad específico
-SET NR_DATABASE = 'NOVARETAIL';  -- AJUSTAR a SNOWFLAKE_DATABASE del .env
-SET NR_SCHEMA = 'PUBLIC';       -- AJUSTAR a SNOWFLAKE_SCHEMA del .env
+USE ROLE ACCOUNTADMIN; -- Solo para pruebas del proyecto; delegar funciones en produccion.
+SET NR_DATABASE = 'NOVARETAIL'; -- REVISAR con SNOWFLAKE_DATABASE.
+SET NR_SCHEMA = 'PUBLIC'; -- REVISAR con SNOWFLAKE_SCHEMA.
 USE DATABASE IDENTIFIER($NR_DATABASE);
 USE SCHEMA IDENTIFIER($NR_SCHEMA);
 
@@ -29,45 +30,68 @@ GRANT USAGE ON WAREHOUSE NOVARETAIL_WH TO ROLE NR_SOPORTE;
 GRANT USAGE ON WAREHOUSE NOVARETAIL_WH TO ROLE NR_ANALISIS;
 GRANT USAGE ON WAREHOUSE NOVARETAIL_WH TO ROLE NR_DIRECCION;
 
--- Aplicar SELECT a todas las tablas gold (el esquema del cargador debe contener SOLO gold).
--- Si el esquema contiene tablas auxiliares, usar otro esquema para gold o conceder tabla por tabla.
-GRANT SELECT ON ALL TABLES IN SCHEMA IDENTIFIER($NR_SCHEMA) TO ROLE NR_INGENIERIA;
-GRANT SELECT ON FUTURE TABLES IN SCHEMA IDENTIFIER($NR_SCHEMA) TO ROLE NR_INGENIERIA;
-GRANT SELECT ON ALL TABLES IN SCHEMA IDENTIFIER($NR_SCHEMA) TO ROLE NR_ANALISIS;
-GRANT SELECT ON FUTURE TABLES IN SCHEMA IDENTIFIER($NR_SCHEMA) TO ROLE NR_ANALISIS;
-GRANT SELECT ON ALL TABLES IN SCHEMA IDENTIFIER($NR_SCHEMA) TO ROLE NR_DIRECCION;
-GRANT SELECT ON FUTURE TABLES IN SCHEMA IDENTIFIER($NR_SCHEMA) TO ROLE NR_DIRECCION;
+-- Minimo privilegio: evitar GRANT SELECT ON ALL/FUTURE TABLES del esquema.
+-- Aplicar solo a las tablas gold definidas por Marcos y Dani.
 GRANT SELECT ON TABLE TICKETS_SUPPORT TO ROLE NR_SOPORTE;
+GRANT SELECT ON TABLE TICKETS_SUPPORT TO ROLE NR_INGENIERIA;
+GRANT SELECT ON TABLE TICKETS_SUPPORT TO ROLE NR_ANALISIS;
+GRANT SELECT ON TABLE TICKETS_SUPPORT TO ROLE NR_DIRECCION;
 
--- Políticas de columna: los analistas y dirección ven datos agregados y tickets sin detalle sensible.
--- Su tipo STRING debe coincidir con la columna. 'FORCE' permite reaplicar sin desprender la política.
+-- Informes de negocio y agregados. No otorgar a soporte.
+GRANT SELECT ON TABLE KPI_PEDIDOS_DIARIO TO ROLE NR_ANALISIS;
+GRANT SELECT ON TABLE ENTREGAS_DIARIO TO ROLE NR_ANALISIS;
+GRANT SELECT ON TABLE MARGEN_DESCUENTO_DIARIO TO ROLE NR_ANALISIS;
+GRANT SELECT ON TABLE KPI_OBJETIVOS TO ROLE NR_ANALISIS;
+GRANT SELECT ON TABLE KPI_ALERTAS_DIARIO TO ROLE NR_ANALISIS;
+GRANT SELECT ON TABLE CLIMA_REGION_DIARIO TO ROLE NR_ANALISIS;
+GRANT SELECT ON TABLE FULFILMENT_STAGES TO ROLE NR_ANALISIS;
+GRANT SELECT ON TABLE WIP_DIARIO TO ROLE NR_ANALISIS;
+GRANT SELECT ON TABLE STOCK_RISK TO ROLE NR_ANALISIS;
+GRANT SELECT ON TABLE COHORTS_RETENTION TO ROLE NR_ANALISIS;
+
+-- Direccion: indicadores y tablas resumidas; no consultas de detalle operativo.
+GRANT SELECT ON TABLE KPI_PEDIDOS_DIARIO TO ROLE NR_DIRECCION;
+GRANT SELECT ON TABLE ENTREGAS_DIARIO TO ROLE NR_DIRECCION;
+GRANT SELECT ON TABLE MARGEN_DESCUENTO_DIARIO TO ROLE NR_DIRECCION;
+GRANT SELECT ON TABLE KPI_OBJETIVOS TO ROLE NR_DIRECCION;
+GRANT SELECT ON TABLE KPI_ALERTAS_DIARIO TO ROLE NR_DIRECCION;
+
+-- Ingenieria: solo lectura para mantenimiento, sin operaciones de escritura.
+-- Para la carga, Dani usa el rol tecnico independiente DATA_ENGINEER.
+GRANT SELECT ON TABLE KPI_PEDIDOS_DIARIO TO ROLE NR_INGENIERIA;
+GRANT SELECT ON TABLE ENTREGAS_DIARIO TO ROLE NR_INGENIERIA;
+GRANT SELECT ON TABLE MARGEN_DESCUENTO_DIARIO TO ROLE NR_INGENIERIA;
+GRANT SELECT ON TABLE KPI_OBJETIVOS TO ROLE NR_INGENIERIA;
+GRANT SELECT ON TABLE KPI_ALERTAS_DIARIO TO ROLE NR_INGENIERIA;
+GRANT SELECT ON TABLE CLIMA_REGION_DIARIO TO ROLE NR_INGENIERIA;
+GRANT SELECT ON TABLE FULFILMENT_STAGES TO ROLE NR_INGENIERIA;
+GRANT SELECT ON TABLE WIP_DIARIO TO ROLE NR_INGENIERIA;
+GRANT SELECT ON TABLE STOCK_RISK TO ROLE NR_INGENIERIA;
+GRANT SELECT ON TABLE COHORTS_RETENTION TO ROLE NR_INGENIERIA;
+
+-- Enmascarado sobre informacion que ya llega seudonimizada a gold.
+-- CURRENT_ROLE evita que roles secundarios activados cambien la decision.
+-- Los valores reales se devuelven SOLO cuando el rol primario es uno autorizado.
 CREATE MASKING POLICY IF NOT EXISTS NR_MASK_CUSTOMER_ID AS (val STRING)
   RETURNS STRING ->
-    CASE
-      WHEN IS_ROLE_IN_SESSION('NR_INGENIERIA') OR IS_ROLE_IN_SESSION('NR_SOPORTE')
-      THEN val ELSE '[ID_RESTRINGIDO]'
-    END;
+    CASE WHEN CURRENT_ROLE() IN ('NR_SOPORTE', 'NR_INGENIERIA')
+      THEN val ELSE '[ID_RESTRINGIDO]' END;
 
 CREATE MASKING POLICY IF NOT EXISTS NR_MASK_TICKET_TEXT AS (val STRING)
   RETURNS STRING ->
-    CASE
-      WHEN IS_ROLE_IN_SESSION('NR_INGENIERIA') OR IS_ROLE_IN_SESSION('NR_SOPORTE')
-      THEN val ELSE '[TEXTO_RESTRINGIDO]'
-    END;
+    CASE WHEN CURRENT_ROLE() IN ('NR_SOPORTE', 'NR_INGENIERIA')
+      THEN val ELSE '[TEXTO_RESTRINGIDO]' END;
 
+-- Si la tabla ya tiene otra politica aplicada, revisar antes de usar FORCE.
 ALTER TABLE TICKETS_SUPPORT MODIFY COLUMN CUSTOMER_ID
-  SET MASKING POLICY NR_MASK_CUSTOMER_ID FORCE;
+  SET MASKING POLICY NR_MASK_CUSTOMER_ID;
 ALTER TABLE TICKETS_SUPPORT MODIFY COLUMN TEXT_MASKED
-  SET MASKING POLICY NR_MASK_TICKET_TEXT FORCE;
+  SET MASKING POLICY NR_MASK_TICKET_TEXT;
 
--- Para asociar los roles a personas concretas, el administrador aplica por separado:
--- GRANT ROLE NR_SOPORTE TO USER <usuario_de_soporte>;
--- No se conceden permisos de escritura al rol de soporte, análisis ni dirección.
--- La carga mediante Snowflake del proyecto usa SNOWFLAKE_ROLE=DATA_ENGINEER:
--- el administrador deberá garantizar por separado permisos CREATE TABLE/INSERT/UPDATE
--- en el esquema de gold para ese rol técnico, sin darlos a los roles de consulta.
-
--- Verificaciones administrativas sin datos personales:
+-- Evidencias administrativas, sin consultar textos personales.
 SHOW MASKING POLICIES IN SCHEMA;
 SHOW GRANTS TO ROLE NR_SOPORTE;
 SHOW GRANTS TO ROLE NR_ANALISIS;
+-- Si se cambian definiciones, IF NOT EXISTS no las actualiza:
+-- consultar DESCRIBE MASKING POLICY y seguir un cambio controlado.
+-- Limitacion: no hay control por ticket asignado (row access policy); no afirmar que lo hay.

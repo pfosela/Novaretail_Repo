@@ -1,0 +1,40 @@
+-- NovaRetail · Unit 17 · Verificacion de roles (revisado)
+-- PRECONDICIONES: 01 aplicado, roles asignados a USUARIOS DE PRUEBA,
+-- tabla TICKETS_SUPPORT cargada y configuracion de base/esquema comprobada.
+-- Ejecutar cada bloque por separado con el usuario de prueba adecuado.
+-- Sustituir NOVARETAIL / PUBLIC por SNOWFLAKE_DATABASE / SNOWFLAKE_SCHEMA.
+
+-- BLOQUE A: soporte (captura 1)
+USE ROLE NR_SOPORTE;
+USE WAREHOUSE NOVARETAIL_WH;
+USE DATABASE NOVARETAIL;
+USE SCHEMA PUBLIC;
+SELECT CURRENT_ROLE() AS rol, TICKET_ID, CUSTOMER_ID, TEXT_MASKED
+FROM TICKETS_SUPPORT ORDER BY TICKET_ID LIMIT 3;
+-- Se espera seudonimo CP... y texto previamente limpiado en silver.
+
+-- BLOQUE B: analisis (captura 2, MISMA CONSULTA)
+USE ROLE NR_ANALISIS;
+USE WAREHOUSE NOVARETAIL_WH;
+USE DATABASE NOVARETAIL;
+USE SCHEMA PUBLIC;
+SELECT CURRENT_ROLE() AS rol, TICKET_ID, CUSTOMER_ID, TEXT_MASKED
+FROM TICKETS_SUPPORT ORDER BY TICKET_ID LIMIT 3;
+-- Se esperan [ID_RESTRINGIDO] y [TEXTO_RESTRINGIDO].
+
+-- BLOQUE C: direccion (comprobacion adicional)
+USE ROLE NR_DIRECCION;
+USE WAREHOUSE NOVARETAIL_WH;
+USE DATABASE NOVARETAIL;
+USE SCHEMA PUBLIC;
+SELECT CURRENT_ROLE() AS rol, COUNT(*) AS tickets
+FROM TICKETS_SUPPORT;
+
+-- BLOQUE D: prueba negativa (ejecutar aisladamente, debe fallar)
+-- USE ROLE NR_SOPORTE;
+-- USE WAREHOUSE NOVARETAIL_WH;
+-- USE DATABASE NOVARETAIL;
+-- USE SCHEMA PUBLIC;
+-- SELECT * FROM KPI_PEDIDOS_DIARIO LIMIT 1;
+-- Si funciona, investigar privilegios heredados o roles secundarios:
+-- USE SECONDARY ROLES NONE; SHOW GRANTS TO ROLE NR_SOPORTE;

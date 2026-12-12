@@ -36,7 +36,8 @@ SILVER_LINEAGE: dict[str, tuple[str, str]] = {
                 "privacy.mask_tickets + seudonimización"),
     "catalog": ("catalog/page_*.html", "ingest.load_catalog (BeautifulSoup)"),
     "invoices": ("invoices/*.pdf", "ingest.load_invoices (pdfplumber)"),
-    "external_weather": ("API Open-Meteo (o respuesta guardada)", "external_api.load_weather (pydantic)"),
+    "external_weather": ("API Open-Meteo (o respuesta guardada en data/snapshots)",
+                         "external_api.load_weather (pydantic + pandera)"),
 }
 
 Silver = dict[str, pd.DataFrame]

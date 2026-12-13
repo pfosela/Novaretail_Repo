@@ -18,6 +18,7 @@ dependencies = [
     "beautifulsoup4>=4.12",
     "matplotlib>=3.8",
     "ipykernel>=6.29",
+    "snowflake-connector-python[pandas]>=5.4.0",
 ]
 
 [project.scripts]

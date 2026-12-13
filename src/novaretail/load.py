@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -91,6 +92,9 @@ def _load_snowflake(tables: list[tuple[str, list[str], pd.DataFrame]], env: dict
     try:
         cur = conn.cursor()
         for name, keys, df in tables:
+            # Snowflake no admite nombres como WH-BCN sin comillas: se normalizan a WH_BCN
+            df = df.rename(columns=lambda c: re.sub(r"[^0-9A-Za-z_]", "_", str(c)))
+            keys = [re.sub(r"[^0-9A-Za-z_]", "_", k) for k in keys]
             tbl = name.upper()
             stg = f"STG_{tbl}"
             write_pandas(conn, df, stg, auto_create_table=True, overwrite=True, quote_identifiers=False)

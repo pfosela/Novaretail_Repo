@@ -1,0 +1,39 @@
+# Ejecuta el pipeline de principio a fin y los tests en un entorno limpio (sin credenciales).
+# Se lanza en cada push a main, en cada pull request y a mano desde la pestaña Actions.
+name: pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v4
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Instalar Python y dependencias (versiones exactas de uv.lock)
+        run: uv sync --locked
+
+      - name: Pipeline bronze -> silver -> gold
+        run: uv run novaretail pipeline
+
+      - name: Tests de código y de datos
+        run: uv run pytest
+
+      - name: Guardar el informe de calidad
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: informe-calidad
+          path: data/clean/quality_report.json
+          if-no-files-found: ignore

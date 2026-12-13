@@ -144,11 +144,16 @@ Se genera con `uv run novaretail lineage`. La parte de gold se rellena sola a pa
 | Tabla gold | Clave | Sale de (silver) | Totales que cuadran con silver |
 |---|---|---|---|
 | clima_region_diario | fecha, region | external_weather, stores, orders | — |
+| cohorts_retention | acquisition_channel, cohort_month, month_offset | orders, customers | — |
 | entregas_diario | fecha_entrega, canal, region | orders, stores | — |
+| fulfilment_stages | warehouse, carrier, month | fulfilment_events | — |
 | kpi_alertas_diario | fecha, kpi | orders, sales, products, stores | — |
 | kpi_objetivos | kpi |  | — |
 | kpi_pedidos_diario | fecha, canal, region, nivel_descuento | orders, sales, stores | ingresos_eur = orders.revenue_eur, coste_variable_eur = orders.variable_cost_eur |
 | margen_descuento_diario | fecha, canal, region, descuento_pct | sales, products, stores | unidades = sales.units |
+| stock_risk | store_id, product_id | inventory_weekly, sales, products | — |
+| tickets_support | ticket_id | tickets | — |
+| wip_diario | day | fulfilment_events, orders | — |
 
 ### Linaje por KPI
 
